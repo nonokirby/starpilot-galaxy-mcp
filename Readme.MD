@@ -6,7 +6,7 @@ An API-resilient **Model Context Protocol (MCP)** server with **StarPilot Galaxy
 > **Built Entirely with Gemini 4 Neon — Use at Your Own Risk**
 >
 > This entire project—architecture, source code, tests, and documentation—was created with **Gemini 4 Neon**.
-> **You are using this software completely at your own risk.** It is provided **"AS IS"** without warranty of any kind. Because StarPilot / openpilot controls vehicle driving assistance features, always review setting changes carefully, never rely on an AI assistant while driving, and confirm critical settings directly on your comma device before getting on the road.
+> **You are using this software completely at your own risk.** It is provided **"AS IS"** without warranty of any kind. Because StarPilot / openpilot controls vehicle driving assistance features, always review setting changes carefully, never rely on an AI assistant while driving, and confirm critical settings directly on your comma device or in the galaxy web app before getting on the road.
 
 For step-by-step installation, Galaxy Reverse Proxy / Firestar Link configuration, Docker, HTTPS deployment, and phone setup, see **[Setup.MD](Setup.MD)**.
 
