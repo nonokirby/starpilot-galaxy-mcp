@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "starpilot-galaxy-mcp"
+version = "0.1.0"
+description = "API-resilient MCP server with StarPilot Galaxy proxy authentication for Gemini and remote assistants"
+readme = "Readme.MD"
+license = { file = "LICENSE" }
+requires-python = ">=3.11"
+dependencies = [
+    "starlette>=0.37",
+    "uvicorn>=0.29",
+]
+
+[project.scripts]
+galaxy-mcp = "galaxy_mcp.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["galaxy_mcp*"]

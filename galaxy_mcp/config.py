@@ -1,0 +1,193 @@
+"""Configuration for the StarPilot Galaxy MCP server."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import os
+from urllib.parse import urlsplit
+
+
+VALID_GALAXY_MODES = frozenset(("auto", "reverse_proxy", "firestar_gateway", "direct_local"))
+VALID_MCP_AUTH_MODES = frozenset(("galaxy_oauth", "galaxy_cookie", "bearer", "none"))
+
+
+def _env_bool(name: str, default: bool) -> bool:
+  raw = os.environ.get(name)
+  if raw is None or not raw.strip():
+    return default
+  return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
+def _env_float(name: str, default: float) -> float:
+  raw = os.environ.get(name)
+  if raw is None or not raw.strip():
+    return default
+  return float(raw.strip())
+
+
+def _env_int(name: str, default: int) -> int:
+  raw = os.environ.get(name)
+  if raw is None or not raw.strip():
+    return default
+  return int(raw.strip())
+
+
+def _normalize_origin(origin: str) -> str:
+  raw = origin.strip().rstrip("/")
+  parsed = urlsplit(raw)
+  if parsed.scheme not in ("http", "https") or not parsed.netloc or parsed.path or parsed.query or parsed.fragment:
+    raise ValueError(f"Origin must be scheme://host[:port] without path or query: {origin!r}")
+  return f"{parsed.scheme}://{parsed.netloc}"
+
+
+def _normalize_base_url(base_url: str) -> str:
+  raw = base_url.strip().rstrip("/")
+  parsed = urlsplit(raw)
+  if parsed.scheme not in ("http", "https") or not parsed.netloc or parsed.query or parsed.fragment:
+    raise ValueError(f"GALAXY_BASE_URL must be a valid http(s) URL without query or fragment: {base_url!r}")
+  return raw
+
+
+@dataclass(frozen=True)
+class GalaxyConfig:
+  """Upstream connection and authentication configuration for StarPilot Galaxy."""
+
+  base_url: str
+  auth_mode: str = "auto"
+  origin: str | None = None
+  host_header: str | None = None
+  password: str | None = None
+  session_token: str | None = None
+  timeout_seconds: float = 8.0
+  verify_tls: bool = True
+  discovery_cache_ttl: float = 60.0
+  enable_js_page_discovery: bool = True
+
+  def __post_init__(self) -> None:
+    if self.auth_mode not in VALID_GALAXY_MODES:
+      raise ValueError(f"GALAXY_AUTH_MODE must be one of {sorted(VALID_GALAXY_MODES)}, got {self.auth_mode!r}")
+    normalized_base = _normalize_base_url(self.base_url)
+    object.__setattr__(self, "base_url", normalized_base)
+    if self.origin is not None and self.origin.strip():
+      object.__setattr__(self, "origin", _normalize_origin(self.origin))
+    else:
+      object.__setattr__(self, "origin", None)
+    if self.host_header is not None:
+      cleaned_host = self.host_header.strip()
+      object.__setattr__(self, "host_header", cleaned_host or None)
+    if self.timeout_seconds <= 0:
+      raise ValueError("GALAXY_TIMEOUT_SECONDS must be positive")
+    if self.discovery_cache_ttl < 0:
+      raise ValueError("GALAXY_DISCOVERY_CACHE_TTL must be >= 0")
+
+  @property
+  def base_parts(self):
+    return urlsplit(self.base_url)
+
+  @property
+  def base_path(self) -> str:
+    return self.base_parts.path.rstrip("/")
+
+  @property
+  def resolved_auth_mode(self) -> str:
+    if self.auth_mode != "auto":
+      return self.auth_mode
+    if self.session_token or (self.base_parts.hostname or "").lower() == "galaxy.firestar.link":
+      return "firestar_gateway"
+    if self.origin is not None or self.base_parts.scheme == "https" or self.password:
+      return "reverse_proxy"
+    return "direct_local"
+
+  @property
+  def effective_origin(self) -> str:
+    if self.origin is not None:
+      return self.origin
+    parts = self.base_parts
+    return f"{parts.scheme}://{parts.netloc}"
+
+  @property
+  def effective_host(self) -> str:
+    if self.host_header:
+      return self.host_header
+    return urlsplit(self.effective_origin).netloc
+
+
+@dataclass(frozen=True)
+class ServerConfig:
+  """Downstream MCP server & authentication configuration."""
+
+  galaxy: GalaxyConfig
+  host: str = "127.0.0.1"
+  port: int = 8765
+  public_url: str | None = None
+  mcp_auth_mode: str = "galaxy_oauth"
+  bearer_token: str | None = None
+  allow_galaxy_cookie_passthrough: bool = True
+  access_token_ttl_seconds: int = 24 * 3600
+  refresh_token_ttl_seconds: int = 30 * 24 * 3600
+  auth_code_ttl_seconds: int = 120
+  allowed_origins: tuple[str, ...] = ()
+  require_confirmation_for_high_impact: bool = True
+
+  def __post_init__(self) -> None:
+    if self.mcp_auth_mode not in VALID_MCP_AUTH_MODES:
+      raise ValueError(f"MCP_AUTH_MODE must be one of {sorted(VALID_MCP_AUTH_MODES)}, got {self.mcp_auth_mode!r}")
+    if self.public_url is not None and self.public_url.strip():
+      object.__setattr__(self, "public_url", _normalize_origin(self.public_url))
+    else:
+      object.__setattr__(self, "public_url", None)
+    if self.mcp_auth_mode == "bearer" and not self.bearer_token:
+      raise ValueError("MCP_BEARER_TOKEN is required when MCP_AUTH_MODE=bearer")
+    if self.port < 0 or self.port > 65535:
+      raise ValueError(f"Invalid port: {self.port}")
+
+  @property
+  def issuer_url(self) -> str:
+    if self.public_url:
+      return self.public_url
+    host = "127.0.0.1" if self.host in ("0.0.0.0", "::", "") else self.host
+    return f"http://{host}:{self.port}"
+
+  @classmethod
+  def from_env(cls) -> ServerConfig:
+    base_url = os.environ.get("GALAXY_BASE_URL", "http://127.0.0.1:8082").strip()
+    origin = os.environ.get("GALAXY_ORIGIN")
+    host_header = os.environ.get("GALAXY_HOST")
+    password = os.environ.get("GALAXY_PASSWORD")
+    if password == "":
+      password = None
+    session_token = os.environ.get("GALAXY_SESSION_TOKEN")
+    if session_token is not None:
+      session_token = session_token.strip() or None
+    bearer_token = os.environ.get("MCP_BEARER_TOKEN")
+    if bearer_token is not None:
+      bearer_token = bearer_token.strip() or None
+    allowed_raw = os.environ.get("MCP_ALLOWED_ORIGINS", "")
+    allowed_origins = tuple(item.strip().rstrip("/") for item in allowed_raw.split(",") if item.strip())
+
+    galaxy = GalaxyConfig(
+      base_url=base_url,
+      auth_mode=os.environ.get("GALAXY_AUTH_MODE", "auto").strip().lower(),
+      origin=origin,
+      host_header=host_header,
+      password=password,
+      session_token=session_token,
+      timeout_seconds=_env_float("GALAXY_TIMEOUT_SECONDS", 8.0),
+      verify_tls=_env_bool("GALAXY_VERIFY_TLS", True),
+      discovery_cache_ttl=_env_float("GALAXY_DISCOVERY_CACHE_TTL", 60.0),
+      enable_js_page_discovery=_env_bool("GALAXY_ENABLE_JS_DISCOVERY", True),
+    )
+    return cls(
+      galaxy=galaxy,
+      host=os.environ.get("MCP_HOST", "127.0.0.1").strip(),
+      port=_env_int("MCP_PORT", 8765),
+      public_url=os.environ.get("MCP_PUBLIC_URL"),
+      mcp_auth_mode=os.environ.get("MCP_AUTH_MODE", "galaxy_oauth").strip().lower(),
+      bearer_token=bearer_token,
+      allow_galaxy_cookie_passthrough=_env_bool("MCP_ALLOW_GALAXY_COOKIE", True),
+      access_token_ttl_seconds=_env_int("MCP_ACCESS_TOKEN_TTL", 24 * 3600),
+      refresh_token_ttl_seconds=_env_int("MCP_REFRESH_TOKEN_TTL", 30 * 24 * 3600),
+      auth_code_ttl_seconds=_env_int("MCP_AUTH_CODE_TTL", 120),
+      allowed_origins=allowed_origins,
+      require_confirmation_for_high_impact=_env_bool("MCP_CONFIRM_HIGH_IMPACT", True),
+    )
