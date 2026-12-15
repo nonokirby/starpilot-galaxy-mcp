@@ -359,5 +359,8 @@ def create_app(
     Route("/mcp", mcp_get, methods=["GET"]),
     Route("/mcp", mcp_delete, methods=["DELETE"]),
     Route("/mcp", options_mcp, methods=["OPTIONS"]),
+    Route("/", mcp_post, methods=["POST"]),
+    Route("/", mcp_delete, methods=["DELETE"]),
+    Route("/", options_mcp, methods=["OPTIONS"]),
   ]
   return Starlette(routes=routes)

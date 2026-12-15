@@ -228,7 +228,10 @@ def run_stdio(
   engine = McpProtocolEngine(require_confirmation_for_high_impact=require_confirmation_for_high_impact)
   adapter = GalaxySettingsAdapter(galaxy_client)
 
-  for raw_line in in_stream:
+  while True:
+    raw_line = in_stream.readline()
+    if not raw_line:
+      break
     line = raw_line.strip()
     if not line:
       continue

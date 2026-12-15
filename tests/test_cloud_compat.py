@@ -35,6 +35,43 @@ class CloudCompatTest(unittest.TestCase):
     self.assertEqual(data["status"], "ok")
     self.assertEqual(data["service"], "starpilot-galaxy-mcp")
 
+  def test_server_py_auto_detects_piped_stdio_and_responds_immediately(self):
+    import subprocess
+    import sys
+
+    env = {k: v for k, v in os.environ.items() if k not in ("PORT", "MCP_PORT", "MCP_TRANSPORT")}
+    proc = subprocess.Popen(
+      [sys.executable, "server.py"],
+      stdin=subprocess.PIPE,
+      stdout=subprocess.PIPE,
+      stderr=subprocess.PIPE,
+      text=True,
+      env=env,
+    )
+    try:
+      assert proc.stdin is not None and proc.stdout is not None
+      proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}}) + "\n")
+      proc.stdin.flush()
+      line = proc.stdout.readline()
+      resp = json.loads(line)
+      self.assertEqual(resp["id"], 1)
+      self.assertEqual(resp["result"]["serverInfo"]["name"], "starpilot-galaxy-mcp")
+
+      proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}) + "\n")
+      proc.stdin.flush()
+      line2 = proc.stdout.readline()
+      resp2 = json.loads(line2)
+      self.assertEqual(resp2["id"], 2)
+      self.assertGreaterEqual(len(resp2["result"]["tools"]), 10)
+    finally:
+      if proc.stdin:
+        proc.stdin.close()
+      proc.wait(timeout=3)
+      if proc.stdout:
+        proc.stdout.close()
+      if proc.stderr:
+        proc.stderr.close()
+
 
 if __name__ == "__main__":
   unittest.main()

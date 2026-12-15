@@ -391,13 +391,18 @@ class GalaxySettingsAdapter:
       for pid in js_pages:
         enqueue(pid)
 
-    # 3. Resilient fallback seed pages (404s are silently ignored).
-    discovery_sources.append("fallback_seeds")
-    for pid in FALLBACK_SEED_PAGES:
-      enqueue(pid)
+    # 3. Resilient fallback seed pages: probe full list only if hub failed, else just non-hub root pages.
+    if "hub" in pages:
+      for pid in ("display", "appearance", "sounds", "power", "data", "starport_options", "localization", "pip", "sentry", "vasm", "vehicle"):
+        enqueue(pid)
+    else:
+      discovery_sources.append("fallback_seeds")
+      for pid in FALLBACK_SEED_PAGES:
+        enqueue(pid)
 
-    # 4. Bounded parallel BFS following every row.page link discovered at runtime.
-    while queue:
+    # 4. Bounded parallel BFS following every row.page link discovered at runtime (with total time budget).
+    crawl_deadline = self._clock() + max(5.0, min(15.0, self.client.config.timeout_seconds * 1.5))
+    while queue and self._clock() < crawl_deadline:
       batch: list[str] = []
       while queue and len(batch) < 8:
         pid = queue.popleft()
@@ -412,7 +417,7 @@ class GalaxySettingsAdapter:
         except GalaxyError as err:
           return pid, None, err
 
-      with ThreadPoolExecutor(max_workers=min(4, len(batch))) as pool:
+      with ThreadPoolExecutor(max_workers=min(6, len(batch))) as pool:
         futures = [pool.submit(_load, pid) for pid in batch]
         for fut in as_completed(futures):
           pid, norm, err = fut.result()
