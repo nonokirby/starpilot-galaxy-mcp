@@ -129,6 +129,18 @@ tailscale funnel 8765
 ```
 Set `MCP_PUBLIC_URL` to your `https://<machine>.<tailnet>.ts.net` URL.
 
+### Deploying on `app.mcphosting.io`
+
+> [!NOTE]
+> `mcphosting.io` runs in the cloud with **no static outbound IP**, so it cannot connect to your comma's local LAN IP. Use **Firestar Link** (`https://galaxy.firestar.link/<slug>`) or your own public HTTPS reverse proxy (`https://galaxy.example.com`). Encrypted **Runtime secrets** and **outbound HTTPS host allowlists** require a **Private project** (Pro/Team plan)—never commit secrets into a public repository.
+
+1. In **https://app.mcphosting.io/**, go to **Projects → New private project** (or **+ New project**), choose **GitHub**, enter `https://github.com/nonokirby/starpilot-galaxy-mcp` (`main`), and deploy.
+2. Allow the outbound HTTPS host (`galaxy.firestar.link` or your `galaxy.example.com` reverse-proxy domain).
+3. Add the environment variables from Step 1 under **Runtime secrets**, plus `MCP_PUBLIC_URL=https://<your-project>.mcphosting.app`.
+4. Under **Endpoint access**, choose either:
+   - **`Application handles access`** + `MCP_AUTH_MODE=galaxy_oauth` (recommended: phone signs in using your Galaxy credentials via our OAuth 2.1 flow), **or**
+   - **`Require OAuth`** + `MCP_AUTH_MODE=none` (lets `mcphosting.io` handle OAuth at the edge).
+
 Verify the server is running:
 ```bash
 curl https://mcp.example.com/healthz

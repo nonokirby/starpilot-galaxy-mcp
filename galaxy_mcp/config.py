@@ -177,10 +177,20 @@ class ServerConfig:
       discovery_cache_ttl=_env_float("GALAXY_DISCOVERY_CACHE_TTL", 60.0),
       enable_js_page_discovery=_env_bool("GALAXY_ENABLE_JS_DISCOVERY", True),
     )
+    raw_port = os.environ.get("MCP_PORT") or os.environ.get("PORT")
+    port = int(raw_port.strip()) if (raw_port and raw_port.strip()) else 8765
+    raw_host = os.environ.get("MCP_HOST") or os.environ.get("HOST")
+    if raw_host and raw_host.strip():
+      host = raw_host.strip()
+    elif os.environ.get("PORT"):
+      host = "0.0.0.0"
+    else:
+      host = "127.0.0.1"
+
     return cls(
       galaxy=galaxy,
-      host=os.environ.get("MCP_HOST", "127.0.0.1").strip(),
-      port=_env_int("MCP_PORT", 8765),
+      host=host,
+      port=port,
       public_url=os.environ.get("MCP_PUBLIC_URL"),
       mcp_auth_mode=os.environ.get("MCP_AUTH_MODE", "galaxy_oauth").strip().lower(),
       bearer_token=bearer_token,

@@ -10,6 +10,7 @@ readme = "Readme.MD"
 license = { file = "LICENSE" }
 requires-python = ">=3.11"
 dependencies = [
+    "python-multipart>=0.0.9",
     "starlette>=0.37",
     "uvicorn>=0.29",
 ]
