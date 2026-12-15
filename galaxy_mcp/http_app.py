@@ -91,7 +91,7 @@ def create_app(
       "Vary": "Origin",
       "Access-Control-Allow-Credentials": "true",
       "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
-      "Access-Control-Allow-Headers": "Authorization, Content-Type, MCP-Protocol-Version, MCP-Session-Id, X-Galaxy-Session",
+      "Access-Control-Allow-Headers": "Authorization, Content-Type, MCP-Protocol-Version, MCP-Session-Id, X-Galaxy-Session, X-Galaxy-Token, X-Galaxy-Url",
       "Access-Control-Expose-Headers": "MCP-Session-Id, MCP-Protocol-Version, WWW-Authenticate",
     }
 
@@ -121,6 +121,7 @@ def create_app(
       "service": "starpilot-galaxy-mcp",
       "version": __version__,
       "galaxyAuthMode": config.galaxy.resolved_auth_mode,
+      "galaxyPreconfigured": config.galaxy.configured,
       "mcpAuthMode": config.mcp_auth_mode,
     }, request=request)
 
@@ -174,7 +175,10 @@ def create_app(
       return _json({"error": "invalid_request", "error_description": "OAuth is disabled."}, request=request, status_code=404)
     form = await request.form()
     csrf_form = str(form.get("csrf_token") or "")
-    credential = str(form.get("credential") or "")
+    token_field = str(form.get("token") or "")
+    galaxy_url_field = str(form.get("galaxy_url") or "")
+    password_field = str(form.get("password") or "")
+    credential_field = str(form.get("credential") or "")
     csrf_cookie = request.cookies.get("mcp_oauth_csrf", "")
     peer = request.client.host if request.client else "unknown"
     try:
@@ -182,8 +186,11 @@ def create_app(
         lambda: auth.complete_authorization(
           csrf_form=csrf_form,
           csrf_cookie=csrf_cookie,
-          credential=credential,
           peer=peer,
+          token=token_field,
+          galaxy_url=galaxy_url_field,
+          password=password_field,
+          credential=credential_field,
         )
       )
     except AuthError as exc:

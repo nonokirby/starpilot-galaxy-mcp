@@ -14,7 +14,7 @@ import time
 from typing import Any
 from urllib.parse import urlencode, urlsplit
 
-from galaxy_mcp.config import ServerConfig
+from galaxy_mcp.config import GalaxyConfig, ServerConfig
 from galaxy_mcp.galaxy_client import (
   GalaxyAuthError,
   GalaxyAuthThrottledError,
@@ -45,7 +45,6 @@ def validate_redirect_uri(uri: str) -> bool:
     return bool(parsed.netloc) and not parsed.fragment
   if scheme == "http":
     return parsed.hostname in ("localhost", "127.0.0.1", "::1") and not parsed.fragment
-  # Allow custom native mobile app URI schemes (e.g., com.google.gemini://oauth, myapp://callback).
   return bool(parsed.netloc or parsed.path) and not parsed.fragment
 
 
@@ -67,6 +66,7 @@ class AuthCodeRecord:
   scope: str
   resource: str | None
   expires_at: float
+  galaxy_config: GalaxyConfig
   galaxy_cookie: str
   galaxy_cookie_expires_at: float
 
@@ -77,6 +77,7 @@ class TokenRecord:
   scope: str
   resource: str | None
   expires_at: float
+  galaxy_config: GalaxyConfig
   galaxy_cookie: str
   galaxy_cookie_expires_at: float
   refresh_key: bytes | None = None
@@ -88,6 +89,7 @@ class RefreshRecord:
   scope: str
   resource: str | None
   expires_at: float
+  galaxy_config: GalaxyConfig
   galaxy_cookie: str
   galaxy_cookie_expires_at: float
 
@@ -119,7 +121,7 @@ class AuthError(Exception):
 
 
 class GalaxyOAuthProvider:
-  """Verifies incoming MCP callers against StarPilot Galaxy's proxy authentication."""
+  """Verifies incoming MCP callers live against StarPilot Galaxy (Firestar gateway or reverse proxy)."""
 
   MAX_CLIENTS = 256
   MAX_CODES = 128
@@ -252,7 +254,7 @@ class GalaxyOAuthProvider:
       response["client_secret"] = client_secret
     return response
 
-  # --- Authorization Endpoint (GET form + POST credential check against Galaxy) ---
+  # --- Authorization Endpoint (GET form + POST live credential check against Galaxy) ---
 
   def start_authorization(self, params: dict[str, str]) -> tuple[str, str]:
     """Validate OAuth authorize query params and return (csrf_token, html_page)."""
@@ -293,11 +295,16 @@ class GalaxyOAuthProvider:
 
     return csrf_token, self.render_login_html(client_name=client_name, csrf_token=csrf_token, scope=scope)
 
-  def render_login_html(self, *, client_name: str, csrf_token: str, scope: str, error: str = "") -> str:
-    is_gateway = self.config.galaxy.resolved_auth_mode == "firestar_gateway"
-    field_label = "Galaxy Phone App Key" if is_gateway else "Galaxy Password"
-    field_placeholder = "slug:session-token" if is_gateway else "Enter your Galaxy password"
-    target_label = self.config.galaxy.effective_origin
+  def render_login_html(
+    self,
+    *,
+    client_name: str,
+    csrf_token: str,
+    scope: str,
+    error: str = "",
+    prefill_url: str = "",
+  ) -> str:
+    default_url = prefill_url or (self.config.galaxy.base_url or "")
     err_html = f'<p class="err" role="alert">{html.escape(error)}</p>' if error else ""
     return f"""<!doctype html>
 <html lang="en">
@@ -306,14 +313,18 @@ class GalaxyOAuthProvider:
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sign in to StarPilot Galaxy MCP</title>
 <style>
-  body {{ font-family: system-ui, -apple-system, sans-serif; background: #0b1020; color: #eef2ff; margin: 0; padding: 24px; display: grid; place-items: center; min-height: 100vh; box-sizing: border-box; }}
-  main {{ width: 100%; max-width: 420px; background: #141c33; border: 1px solid #263356; border-radius: 16px; padding: 24px; box-shadow: 0 20px 50px rgba(0,0,0,.45); }}
+  body {{ font-family: system-ui, -apple-system, sans-serif; background: #0b1020; color: #eef2ff; margin: 0; padding: 20px; display: grid; place-items: center; min-height: 100vh; box-sizing: border-box; }}
+  main {{ width: 100%; max-width: 460px; background: #141c33; border: 1px solid #263356; border-radius: 16px; padding: 24px; box-shadow: 0 20px 50px rgba(0,0,0,.45); }}
   h1 {{ margin: 0 0 8px; font-size: 1.25rem; }}
-  p {{ color: #a7b4d6; font-size: .92rem; line-height: 1.45; }}
-  .meta {{ background: #0f162a; border: 1px solid #223055; border-radius: 10px; padding: 10px 12px; font-size: .85rem; margin: 14px 0; }}
-  label {{ display: block; font-weight: 600; margin: 14px 0 6px; font-size: .9rem; }}
-  input[type=password] {{ width: 100%; box-sizing: border-box; padding: 12px; border-radius: 10px; border: 1px solid #334574; background: #0b1020; color: #fff; font-size: 1rem; }}
-  button {{ width: 100%; margin-top: 16px; padding: 12px; border: 0; border-radius: 10px; background: #4f7cff; color: #fff; font-weight: 600; font-size: 1rem; cursor: pointer; }}
+  p {{ color: #a7b4d6; font-size: .9rem; line-height: 1.45; }}
+  .meta {{ background: #0f162a; border: 1px solid #223055; border-radius: 10px; padding: 10px 12px; font-size: .84rem; margin: 12px 0; }}
+  fieldset {{ border: 1px solid #263356; border-radius: 12px; padding: 14px; margin: 14px 0; }}
+  legend {{ padding: 0 6px; font-weight: 600; font-size: .9rem; color: #c7d4ff; }}
+  label {{ display: block; font-weight: 600; margin: 10px 0 4px; font-size: .86rem; }}
+  input {{ width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 10px; border: 1px solid #334574; background: #0b1020; color: #fff; font-size: .95rem; }}
+  .hint {{ color: #8c9cc4; font-size: .78rem; margin-top: 4px; }}
+  .or {{ text-align: center; color: #7e8db8; font-size: .8rem; font-weight: 700; letter-spacing: .08em; margin: 8px 0; }}
+  button {{ width: 100%; margin-top: 14px; padding: 12px; border: 0; border-radius: 10px; background: #4f7cff; color: #fff; font-weight: 600; font-size: 1rem; cursor: pointer; }}
   button:hover {{ background: #3b69f2; }}
   .err {{ background: #3b1723; border: 1px solid #9e2a4b; color: #ffd4de; padding: 10px 12px; border-radius: 10px; }}
 </style>
@@ -321,16 +332,28 @@ class GalaxyOAuthProvider:
 <body>
 <main>
   <h1>Authorize {html.escape(client_name)}</h1>
-  <p>Sign in with your StarPilot Galaxy credentials to allow this assistant to read and change your comma settings.</p>
+  <p>Authenticate directly with your StarPilot Galaxy proxy (<code>galaxy.firestar.link</code> or your reverse proxy). Nothing is hardcoded or saved to disk.</p>
   <div class="meta">
-    <div><strong>Galaxy target:</strong> {html.escape(target_label)}</div>
     <div><strong>Permissions:</strong> {html.escape(scope)}</div>
   </div>
   {err_html}
   <form method="post" action="/oauth/authorize" autocomplete="off">
     <input type="hidden" name="csrf_token" value="{html.escape(csrf_token)}">
-    <label for="credential">{html.escape(field_label)}</label>
-    <input id="credential" name="credential" type="password" placeholder="{html.escape(field_placeholder)}" required autofocus>
+    <fieldset>
+      <legend>Option 1 — Browser Token / Phone App Key</legend>
+      <label for="token">Galaxy Session Token or Phone App Key</label>
+      <input id="token" name="token" type="password" placeholder="slug:session or galaxy_session browser cookie">
+      <div class="hint">Paste your browser <code>galaxy_session</code> cookie, Galaxy Phone app key (<code>slug:session</code>), or <code>starpilot-remote://add?key=...</code> link. Your <code>galaxy.firestar.link</code> URL is auto-detected.</div>
+    </fieldset>
+    <div class="or">— OR —</div>
+    <fieldset>
+      <legend>Option 2 — Galaxy Login URL &amp; Password</legend>
+      <label for="galaxy_url">Galaxy URL</label>
+      <input id="galaxy_url" name="galaxy_url" type="url" value="{html.escape(default_url)}" placeholder="https://galaxy.firestar.link/Your16CharSlug">
+      <label for="password">Galaxy Password</label>
+      <input id="password" name="password" type="password" placeholder="Enter your Galaxy password">
+      <div class="hint">Works with <code>https://galaxy.firestar.link/&lt;slug&gt;</code> or your own Galaxy reverse-proxy HTTPS URL.</div>
+    </fieldset>
     <button type="submit">Approve &amp; Sign In</button>
   </form>
 </main>
@@ -342,10 +365,13 @@ class GalaxyOAuthProvider:
     *,
     csrf_form: str,
     csrf_cookie: str,
-    credential: str,
     peer: str,
+    token: str = "",
+    galaxy_url: str = "",
+    password: str = "",
+    credential: str = "",
   ) -> tuple[str | None, str | None, str | None]:
-    """Verify user credential live against Galaxy and return (redirect_url, error_html, new_csrf_cookie)."""
+    """Verify user-provided browser token OR URL+password live against Galaxy and issue an auth code."""
     with self._lock:
       self._cleanup()
       self._check_rate_limit(peer)
@@ -357,23 +383,52 @@ class GalaxyOAuthProvider:
       client = self._clients.get(pending.client_id)
       client_name = client.client_name if client else "MCP Client"
 
-    # Verify credential LIVE against Galaxy via its proxy/gateway auth endpoint!
-    try:
+    # Backward compatibility: single `credential` field maps to token (firestar) or password (reverse_proxy).
+    effective_token = token.strip()
+    effective_password = password
+    effective_url = galaxy_url.strip() or (self.config.galaxy.base_url or "")
+    if credential and not effective_token and not effective_password:
       if self.config.galaxy.resolved_auth_mode == "firestar_gateway":
-        normalized = normalize_galaxy_cookie(credential)
-        self.base_galaxy_client.verify_session_cookie(normalized)
-        galaxy_cookie = normalized
-        cookie_expires = self._clock() + GalaxyClient.DEFAULT_SESSION_LIFETIME
+        effective_token = credential.strip()
       else:
-        galaxy_cookie, cookie_expires = self.base_galaxy_client.login_with_password(credential)
-    except GalaxyAuthThrottledError as exc:
+        effective_password = credential
+
+    try:
+      if effective_token:
+        resolved_cfg, galaxy_cookie, cookie_expires, _ = self.base_galaxy_client.authenticate_user_credentials(
+          url=effective_url or None,
+          token=effective_token,
+          apply_to_self=False,
+        )
+      elif effective_password:
+        # Preserve configured reverse-proxy origin/host_header when user uses the server's preconfigured URL.
+        preserve_origin = (
+          self.config.galaxy.origin
+          if (self.config.galaxy.base_url and effective_url.rstrip("/") == self.config.galaxy.base_url.rstrip("/"))
+          else None
+        )
+        resolved_cfg, galaxy_cookie, cookie_expires, _ = self.base_galaxy_client.authenticate_user_credentials(
+          url=effective_url or None,
+          password=effective_password,
+          origin=preserve_origin,
+          apply_to_self=False,
+        )
+      else:
+        raise ValueError("Enter either a Galaxy browser token / Phone app key OR a Galaxy URL and password.")
+    except (GalaxyAuthThrottledError, GalaxyAuthError, GalaxyError, ValueError) as exc:
       with self._lock:
         self._record_failure(peer)
-      return None, self.render_login_html(client_name=client_name, csrf_token=csrf_form, scope=pending.scope, error=str(exc)), None
-    except (GalaxyAuthError, GalaxyError) as exc:
-      with self._lock:
-        self._record_failure(peer)
-      return None, self.render_login_html(client_name=client_name, csrf_token=csrf_form, scope=pending.scope, error=str(exc)), None
+      return (
+        None,
+        self.render_login_html(
+          client_name=client_name,
+          csrf_token=csrf_form,
+          scope=pending.scope,
+          error=str(exc),
+          prefill_url=effective_url,
+        ),
+        None,
+      )
 
     code = secrets.token_urlsafe(32)
     with self._lock:
@@ -388,6 +443,7 @@ class GalaxyOAuthProvider:
         scope=pending.scope,
         resource=pending.resource,
         expires_at=self._clock() + self.config.auth_code_ttl_seconds,
+        galaxy_config=resolved_cfg,
         galaxy_cookie=galaxy_cookie,
         galaxy_cookie_expires_at=cookie_expires,
       )
@@ -441,6 +497,7 @@ class GalaxyOAuthProvider:
           client_id=client_id,
           scope=record.scope,
           resource=record.resource,
+          galaxy_config=record.galaxy_config,
           galaxy_cookie=record.galaxy_cookie,
           galaxy_cookie_expires_at=record.galaxy_cookie_expires_at,
         )
@@ -461,13 +518,20 @@ class GalaxyOAuthProvider:
         if refresh_rec is None or refresh_rec.client_id != client_id:
           raise AuthError("Refresh token is invalid or expired.", status=400, oauth_error="invalid_grant")
 
-      # Re-verify upstream Galaxy session (or refresh via configured server credential if present).
       galaxy_cookie = refresh_rec.galaxy_cookie
       cookie_expires = refresh_rec.galaxy_cookie_expires_at
       try:
+        # Only fall back to env password if targeting the same base_url configured in env.
+        pw_fallback = (
+          self.config.galaxy.password
+          if (self.config.galaxy.base_url and refresh_rec.galaxy_config.base_url == self.config.galaxy.base_url)
+          else ""
+        )
         temp_client = self.base_galaxy_client.fork(
+          config_override=refresh_rec.galaxy_config,
           session_cookie=galaxy_cookie,
           session_expires_at=cookie_expires,
+          password_override=pw_fallback,
         )
         galaxy_cookie = temp_client.ensure_authenticated(force_refresh=(self._clock() >= cookie_expires))
         cookie_expires = temp_client.session_expires_at
@@ -479,6 +543,7 @@ class GalaxyOAuthProvider:
           client_id=client_id,
           scope=refresh_rec.scope,
           resource=refresh_rec.resource,
+          galaxy_config=refresh_rec.galaxy_config,
           galaxy_cookie=galaxy_cookie,
           galaxy_cookie_expires_at=cookie_expires,
         )
@@ -491,6 +556,7 @@ class GalaxyOAuthProvider:
     client_id: str,
     scope: str,
     resource: str | None,
+    galaxy_config: GalaxyConfig,
     galaxy_cookie: str,
     galaxy_cookie_expires_at: float,
   ) -> dict[str, Any]:
@@ -512,6 +578,7 @@ class GalaxyOAuthProvider:
       scope=scope,
       resource=resource,
       expires_at=now + self.config.access_token_ttl_seconds,
+      galaxy_config=galaxy_config,
       galaxy_cookie=galaxy_cookie,
       galaxy_cookie_expires_at=galaxy_cookie_expires_at,
       refresh_key=refresh_key,
@@ -521,6 +588,7 @@ class GalaxyOAuthProvider:
       scope=scope,
       resource=resource,
       expires_at=now + self.config.refresh_token_ttl_seconds,
+      galaxy_config=galaxy_config,
       galaxy_cookie=galaxy_cookie,
       galaxy_cookie_expires_at=galaxy_cookie_expires_at,
     )
@@ -545,7 +613,7 @@ class GalaxyOAuthProvider:
   # --- Request Authentication ---
 
   def authenticate_headers(self, headers: dict[str, str]) -> AuthContext:
-    """Authenticate an incoming MCP HTTP request via OAuth Bearer, static Bearer, or Galaxy session cookie."""
+    """Authenticate an incoming MCP HTTP request via OAuth Bearer, static Bearer, or Galaxy token/cookie."""
     mode = self.config.mcp_auth_mode
     if mode == "none":
       return AuthContext(
@@ -578,9 +646,16 @@ class GalaxyOAuthProvider:
           rec = self._access_tokens.get(key)
         if rec is None:
           raise AuthError("Access token is invalid or expired.", status=401)
+        pw_fallback = (
+          self.config.galaxy.password
+          if (self.config.galaxy.base_url and rec.galaxy_config.base_url == self.config.galaxy.base_url)
+          else ""
+        )
         client = self.base_galaxy_client.fork(
+          config_override=rec.galaxy_config,
           session_cookie=rec.galaxy_cookie,
           session_expires_at=rec.galaxy_cookie_expires_at,
+          password_override=pw_fallback,
         )
         return AuthContext(
           method="galaxy_oauth",
@@ -591,34 +666,48 @@ class GalaxyOAuthProvider:
 
       raise AuthError("Invalid Bearer token.", status=401)
 
-    # 3. Galaxy session cookie passthrough (verified live against Galaxy's /api/auth/session)
+    # 3. Direct Galaxy browser token / Phone app key / galaxy_session cookie passthrough
     if mode == "galaxy_cookie" or self.config.allow_galaxy_cookie_passthrough:
-      cookie_val = self._extract_cookie_from_headers(headers)
-      if cookie_val:
+      token_val = self._extract_cookie_from_headers(headers)
+      url_hdr = headers.get("x-galaxy-url", "").strip() or None
+      if token_val:
         try:
-          self.base_galaxy_client.verify_session_cookie(cookie_val)
-        except GalaxyError as exc:
-          raise AuthError(f"Galaxy session cookie rejected: {exc}", status=401) from exc
-        # Isolated client with NO server password fallback — strictly bound to caller's Galaxy cookie.
+          resolved_cfg, cookie, expires_at, _ = self.base_galaxy_client.authenticate_user_credentials(
+            url=url_hdr,
+            token=token_val,
+            origin=(
+              self.config.galaxy.origin
+              if (not url_hdr or (self.config.galaxy.base_url and url_hdr.rstrip("/") == self.config.galaxy.base_url.rstrip("/")))
+              else None
+            ),
+            apply_to_self=False,
+          )
+        except (GalaxyError, ValueError) as exc:
+          raise AuthError(f"Galaxy token/cookie rejected: {exc}", status=401) from exc
         client = self.base_galaxy_client.fork(
-          session_cookie=cookie_val,
-          session_expires_at=self._clock() + 300,
+          config_override=resolved_cfg,
+          session_cookie=cookie,
+          session_expires_at=expires_at,
           password_override="",
         )
         return AuthContext(
           method="galaxy_cookie",
-          subject="galaxy-session-cookie",
+          subject="galaxy-session-token",
           scope="galaxy:read galaxy:write",
           galaxy_client=client,
         )
 
-    raise AuthError("Authentication required. Sign in with Galaxy OAuth or provide a valid Galaxy session.", status=401)
+    raise AuthError(
+      "Authentication required. Sign in with Galaxy OAuth (browser token or URL + password) or pass X-Galaxy-Token / galaxy_session cookie.",
+      status=401,
+    )
 
   @staticmethod
   def _extract_cookie_from_headers(headers: dict[str, str]) -> str | None:
-    direct = headers.get("x-galaxy-session", "").strip()
-    if direct:
-      return normalize_galaxy_cookie(direct)
+    for hdr_name in ("x-galaxy-token", "x-galaxy-session"):
+      direct = headers.get(hdr_name, "").strip()
+      if direct:
+        return direct
     raw_cookie = headers.get("cookie", "")
     if not raw_cookie:
       return None

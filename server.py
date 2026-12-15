@@ -41,16 +41,32 @@ def _build_fastmcp_bridge():
   except TypeError:
     server = fastmcp_cls("starpilot-galaxy-mcp")
 
+  shared_cfg = ServerConfig.from_env()
+  shared_adapter = GalaxySettingsAdapter(GalaxyClient(shared_cfg.galaxy))
+
   def _run(tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-    cfg = ServerConfig.from_env()
-    adapter = GalaxySettingsAdapter(GalaxyClient(cfg.galaxy))
     res = call_tool(
-      adapter,
+      shared_adapter,
       tool_name,
       arguments,
-      require_confirmation_for_high_impact=cfg.require_confirmation_for_high_impact,
+      require_confirmation_for_high_impact=shared_cfg.require_confirmation_for_high_impact,
     )
     return res.get("structuredContent", res)
+
+  @server.tool()
+  def galaxy_connect(
+    token: str | None = None,
+    url: str | None = None,
+    password: str | None = None,
+    origin: str | None = None,
+  ) -> dict[str, Any]:
+    """Authenticate with galaxy.firestar.link (or reverse proxy) using a browser token/Phone app key or login URL + password."""
+    return _run("galaxy_connect", {"token": token, "url": url, "password": password, "origin": origin})
+
+  @server.tool()
+  def galaxy_disconnect() -> dict[str, Any]:
+    """Clear in-memory Galaxy session credentials."""
+    return _run("galaxy_disconnect", {})
 
   @server.tool()
   def galaxy_status() -> dict[str, Any]:

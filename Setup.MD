@@ -132,14 +132,30 @@ Set `MCP_PUBLIC_URL` to your `https://<machine>.<tailnet>.ts.net` URL.
 ### Deploying on `app.mcphosting.io`
 
 > [!NOTE]
-> `mcphosting.io` runs in the cloud with **no static outbound IP**, so it cannot connect to your comma's local LAN IP. Use **Firestar Link** (`https://galaxy.firestar.link/<slug>`) or your own public HTTPS reverse proxy (`https://galaxy.example.com`). Encrypted **Runtime secrets** and **outbound HTTPS host allowlists** require a **Private project** (Pro/Team plan)—never commit secrets into a public repository.
+> `mcphosting.io` runs in the cloud with **no static outbound IP**, so it cannot connect to your comma's local LAN IP. Use **Firestar Link** (`https://galaxy.firestar.link/<slug>`) or your own public HTTPS reverse proxy (`https://galaxy.example.com`). **Nothing needs to be hardcoded in the repository**—users can supply their own credentials at runtime.
 
-1. In **https://app.mcphosting.io/**, go to **Projects → New private project** (or **+ New project**), choose **GitHub**, enter `https://github.com/nonokirby/starpilot-galaxy-mcp` (`main`), and deploy.
-2. Allow the outbound HTTPS host (`galaxy.firestar.link` or your `galaxy.example.com` reverse-proxy domain).
-3. Add the environment variables from Step 1 under **Runtime secrets**, plus `MCP_PUBLIC_URL=https://<your-project>.mcphosting.app`.
-4. Under **Endpoint access**, choose either:
-   - **`Application handles access`** + `MCP_AUTH_MODE=galaxy_oauth` (recommended: phone signs in using your Galaxy credentials via our OAuth 2.1 flow), **or**
-   - **`Require OAuth`** + `MCP_AUTH_MODE=none` (lets `mcphosting.io` handle OAuth at the edge).
+1. In **https://app.mcphosting.io/**, go to **Projects → + New project** (or **New private project** on Pro/Team), choose **GitHub**, enter `https://github.com/nonokirby/starpilot-galaxy-mcp` (`main`), and deploy.
+2. On Pro/Team Private projects, allow outbound HTTPS host `galaxy.firestar.link` (or your `galaxy.example.com` reverse-proxy domain) and optionally set `MCP_PUBLIC_URL=https://<your-project>.mcphosting.app`.
+3. Under **Endpoint access**, choose either:
+   - **`Application handles access`** + `MCP_AUTH_MODE=galaxy_oauth`: your phone opens our OAuth 2.1 login screen where you enter your **browser token / Phone app key** OR **`https://galaxy.firestar.link/<slug>` + password**.
+   - **`Require OAuth`** + `MCP_AUTH_MODE=none` (or Free serverless stdio): authenticate directly in chat with the **`galaxy_connect`** tool using your browser token or login URL + password (kept in memory only; never saved to disk).
+
+### Authenticating with `galaxy.firestar.link` (No Hardcoded Credentials)
+
+Users can authenticate at runtime through **any** of three interfaces—without ever committing tokens or passwords:
+
+1. **In chat via `galaxy_connect`** (works on Free stdio, HTTP, and Gemini):
+   - **Browser token / Phone app key**:
+     - Copy your `galaxy_session` cookie from `https://galaxy.firestar.link` (DevTools → Application → Cookies) **or** copy your **Phone app key** (`<slug>:<session>`) from **Galaxy → Galaxy Access & Connections → Remote access → Show app key**.
+     - Call `galaxy_connect(token="<your-token>")` — your `https://galaxy.firestar.link/<slug>` URL is auto-detected from the token (if your browser cookie has multiple commas, also pass `url="https://galaxy.firestar.link/<slug>"`).
+   - **Login URL + password**:
+     - Call `galaxy_connect(url="https://galaxy.firestar.link/<your-16-char-slug>", password="<your-galaxy-password>")`.
+     - If `galaxy.firestar.link` displays a CAPTCHA/human-verification gate, sign in via your browser and pass the `galaxy_session` token instead.
+   - Call `galaxy_disconnect()` at any time to clear your in-memory session.
+2. **In the browser via OAuth 2.1 (`/oauth/authorize`)**:
+   - The OAuth sign-in page offers both **Option 1 — Browser Token / Phone App Key** and **Option 2 — Galaxy Login URL & Password** and verifies credentials live against Galaxy.
+3. **Via HTTP request headers**:
+   - Send `X-Galaxy-Token: <browser-token-or-app-key>` (plus optional `X-Galaxy-Url: https://galaxy.firestar.link/<slug>`) on `/mcp` requests.
 
 Verify the server is running:
 ```bash

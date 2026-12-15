@@ -251,6 +251,8 @@ class MockGalaxyServer:
     remote_transport: bool = False,
     remote_slug: str = "TestSlug12345678",
     remote_session: str = "a" * 64,
+    gateway_login_password: str | None = None,
+    simulate_bot_challenge: bool = False,
     pages: dict[str, dict[str, Any]] | None = None,
     settings_js: str | None = None,
     reject_confirm_page_field: bool = False,
@@ -263,6 +265,8 @@ class MockGalaxyServer:
     self.remote_transport = remote_transport
     self.remote_slug = remote_slug
     self.remote_session = remote_session
+    self.gateway_login_password = gateway_login_password
+    self.simulate_bot_challenge = simulate_bot_challenge
     self.pages = copy.deepcopy(pages if pages is not None else _default_pages())
     self.settings_js = settings_js if settings_js is not None else (
       'export const SETTINGS_SECTIONS = [\n'
@@ -390,6 +394,24 @@ class MockGalaxyServer:
           return
         path = urlsplit(self.path).path
 
+        if path == "/" and mock_ref.remote_transport:
+          if mock_ref.simulate_bot_challenge:
+            body = b'<html><body><div class="cf-turnstile">Verify you are human</div></body></html>'
+          else:
+            body = (
+              '<html><body><form method="POST" action="/_gateway/login">'
+              f'<input type="hidden" name="slug" value="{mock_ref.remote_slug}">'
+              '<input type="hidden" name="csrf" value="gw-csrf-1">'
+              '<input type="password" name="password">'
+              '<button type="submit">Sign in</button></form></body></html>'
+            ).encode("utf-8")
+          self.send_response(200)
+          self.send_header("Content-Type", "text/html; charset=utf-8")
+          self.send_header("Content-Length", str(len(body)))
+          self.end_headers()
+          self.wfile.write(body)
+          return
+
         if path == "/api/auth/session":
           if self._is_direct_local():
             token = self._session_cookie()
@@ -491,6 +513,33 @@ class MockGalaxyServer:
         if not self._check_origin_and_host(mutation=True):
           return
         path = urlsplit(self.path).path
+
+        if mock_ref.remote_transport and path == "/_gateway/login":
+          from urllib.parse import parse_qs
+          length = int(self.headers.get("Content-Length", "0"))
+          raw = self.rfile.read(length).decode("utf-8")
+          ct = self.headers.get("Content-Type", "").lower()
+          if "application/json" in ct:
+            data = json.loads(raw)
+            pw = data.get("password", "")
+            slug = data.get("slug", "")
+          else:
+            parsed = parse_qs(raw)
+            pw = (parsed.get("password") or [""])[0]
+            slug = (parsed.get("slug") or [""])[0]
+          expected_pw = mock_ref.gateway_login_password or mock_ref.password
+          if slug == mock_ref.remote_slug and expected_pw and pw == expected_pw:
+            b64_val = base64.urlsafe_b64encode(
+              json.dumps({mock_ref.remote_slug: mock_ref.remote_session}).encode()
+            ).decode().rstrip("=")
+            self.send_response(302)
+            self.send_header("Location", f"/{mock_ref.remote_slug}/")
+            self.send_header("Set-Cookie", f"galaxy_session={b64_val}; HttpOnly; SameSite=Lax; Path=/; Max-Age=1800")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+          else:
+            self._send_json(401, {"error": "Invalid gateway password"})
+          return
 
         if self.headers.get("Content-Type", "").lower() != "application/json":
           self._send_json(415, {"error": "JSON required"})

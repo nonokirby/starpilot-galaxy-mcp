@@ -10,7 +10,11 @@ from galaxy_mcp.settings_adapter import GalaxySettingsAdapter
 
 
 SERVER_INSTRUCTIONS = (
-  "You are connected to a StarPilot openpilot comma device via StarPilot Galaxy. "
+  "You are connected to a StarPilot Galaxy MCP server for controlling a StarPilot openpilot comma device. "
+  "Credentials are NEVER hardcoded. If Galaxy is not connected yet, call `galaxy_connect` using what the user provides: "
+  "either (1) a `galaxy.firestar.link` browser `galaxy_session` token, Phone app key (`<slug>:<session>`), or "
+  "`starpilot-remote://add?key=...` link, OR (2) their Galaxy login URL (`https://galaxy.firestar.link/<slug>` or "
+  "reverse-proxy URL) plus password. Never repeat or display the user's password or raw token back in your responses. "
   "NEVER guess setting IDs, page names, or allowed choices — StarPilot settings change across versions and vehicles. "
   "Always use `search_settings` or `list_settings_pages` + `get_settings_page` first to discover the live setting metadata, "
   "current value, availability, and exact valid choices/range. "
@@ -21,6 +25,68 @@ SERVER_INSTRUCTIONS = (
 
 
 TOOLS: list[dict[str, Any]] = [
+  {
+    "name": "galaxy_connect",
+    "title": "Connect & Authenticate with StarPilot Galaxy",
+    "description": (
+      "Authenticate this session with StarPilot Galaxy at `https://galaxy.firestar.link` (or a custom reverse proxy) "
+      "without hardcoding credentials. Pass EITHER: "
+      "(1) `token`: a browser `galaxy_session` cookie value, Galaxy Phone app key (`<16-char-slug>:<64-hex>`), "
+      "or `starpilot-remote://add?key=...` link (the `galaxy.firestar.link/<slug>` URL is auto-detected from the token), OR "
+      "(2) `url` (`https://galaxy.firestar.link/<slug>` or reverse-proxy URL) + `password`. "
+      "Credentials are verified live against Galaxy and kept only in memory for the current session (never written to disk)."
+    ),
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "token": {
+          "type": "string",
+          "description": (
+            "Browser `galaxy_session` cookie value (base64url JSON or `slug:session`), Phone app key, "
+            "or `starpilot-remote://add?key=...` deep link."
+          ),
+        },
+        "url": {
+          "type": "string",
+          "description": (
+            "Galaxy login URL, e.g. `https://galaxy.firestar.link/<16-char-slug>` or `https://galaxy.example.com`. "
+            "Optional when `token` already contains a single Firestar device slug; required with `password`."
+          ),
+        },
+        "password": {
+          "type": "string",
+          "description": "Galaxy password used to sign in at `url` (never stored on disk or echoed back).",
+        },
+        "origin": {
+          "type": "string",
+          "description": "Optional explicit HTTPS reverse-proxy origin when connecting directly to a local comma IP.",
+        },
+      },
+      "additionalProperties": False,
+    },
+    "annotations": {
+      "readOnlyHint": False,
+      "destructiveHint": False,
+      "idempotentHint": True,
+      "openWorldHint": True,
+    },
+  },
+  {
+    "name": "galaxy_disconnect",
+    "title": "Disconnect & Clear Galaxy Session",
+    "description": "Clear the in-memory Galaxy session token and credentials for the current MCP session.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": False,
+    },
+    "annotations": {
+      "readOnlyHint": False,
+      "destructiveHint": False,
+      "idempotentHint": True,
+      "openWorldHint": False,
+    },
+  },
   {
     "name": "galaxy_status",
     "title": "Get Galaxy & Device Status",
@@ -418,6 +484,19 @@ def call_tool(
 ) -> dict[str, Any]:
   args = arguments if isinstance(arguments, dict) else {}
   try:
+    if name == "galaxy_connect":
+      return _tool_ok(
+        adapter.connect(
+          url=args.get("url"),
+          token=args.get("token"),
+          password=args.get("password"),
+          origin=args.get("origin"),
+        )
+      )
+
+    if name == "galaxy_disconnect":
+      return _tool_ok(adapter.disconnect())
+
     if name == "galaxy_status":
       return _tool_ok(adapter.get_galaxy_status())
 

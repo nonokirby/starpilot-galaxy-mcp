@@ -3,12 +3,20 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from ipaddress import ip_address
 import os
 from urllib.parse import urlsplit
 
 
 VALID_GALAXY_MODES = frozenset(("auto", "reverse_proxy", "firestar_gateway", "direct_local"))
 VALID_MCP_AUTH_MODES = frozenset(("galaxy_oauth", "galaxy_cookie", "bearer", "none"))
+
+_BLOCKED_METADATA_HOSTS = frozenset((
+  "169.254.169.254",
+  "metadata.google.internal",
+  "metadata.goog",
+  "100.100.100.200",
+))
 
 
 def _env_bool(name: str, default: bool) -> bool:
@@ -40,19 +48,40 @@ def _normalize_origin(origin: str) -> str:
   return f"{parsed.scheme}://{parsed.netloc}"
 
 
-def _normalize_base_url(base_url: str) -> str:
+def validate_galaxy_url(base_url: str, *, allow_private_urls: bool = True) -> str:
+  """Validate and normalize a Galaxy base URL while blocking cloud metadata SSRF targets."""
   raw = base_url.strip().rstrip("/")
   parsed = urlsplit(raw)
   if parsed.scheme not in ("http", "https") or not parsed.netloc or parsed.query or parsed.fragment:
-    raise ValueError(f"GALAXY_BASE_URL must be a valid http(s) URL without query or fragment: {base_url!r}")
+    raise ValueError(f"Galaxy URL must be a valid http(s) URL without query or fragment: {base_url!r}")
+  hostname = (parsed.hostname or "").lower()
+  if not hostname or hostname in _BLOCKED_METADATA_HOSTS:
+    raise ValueError(f"Target host is not allowed: {hostname!r}")
+  if not allow_private_urls:
+    if parsed.scheme != "https":
+      raise ValueError("Only HTTPS Galaxy URLs are permitted on this server.")
+    if hostname in ("localhost", "127.0.0.1", "::1") or hostname.endswith(".local"):
+      raise ValueError(f"Local/private Galaxy host is not permitted: {hostname!r}")
+    try:
+      addr = ip_address(hostname)
+      if addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_reserved or addr.is_multicast:
+        raise ValueError(f"Private IP address is not permitted: {hostname!r}")
+    except ValueError as exc:
+      # Non-IP DNS hostname is fine; re-raise if it was our explicit private-IP rejection.
+      if "not permitted" in str(exc):
+        raise
   return raw
 
 
 @dataclass(frozen=True)
 class GalaxyConfig:
-  """Upstream connection and authentication configuration for StarPilot Galaxy."""
+  """Upstream connection and authentication configuration for StarPilot Galaxy.
 
-  base_url: str
+  `base_url` may be None when the server starts without preconfigured credentials;
+  users can then authenticate dynamically via `galaxy_connect`, OAuth 2.1, or headers.
+  """
+
+  base_url: str | None = None
   auth_mode: str = "auto"
   origin: str | None = None
   host_header: str | None = None
@@ -62,12 +91,16 @@ class GalaxyConfig:
   verify_tls: bool = True
   discovery_cache_ttl: float = 60.0
   enable_js_page_discovery: bool = True
+  allow_private_urls: bool = True
 
   def __post_init__(self) -> None:
     if self.auth_mode not in VALID_GALAXY_MODES:
       raise ValueError(f"GALAXY_AUTH_MODE must be one of {sorted(VALID_GALAXY_MODES)}, got {self.auth_mode!r}")
-    normalized_base = _normalize_base_url(self.base_url)
-    object.__setattr__(self, "base_url", normalized_base)
+    if self.base_url is not None and self.base_url.strip():
+      normalized_base = validate_galaxy_url(self.base_url, allow_private_urls=self.allow_private_urls)
+      object.__setattr__(self, "base_url", normalized_base)
+    else:
+      object.__setattr__(self, "base_url", None)
     if self.origin is not None and self.origin.strip():
       object.__setattr__(self, "origin", _normalize_origin(self.origin))
     else:
@@ -81,20 +114,29 @@ class GalaxyConfig:
       raise ValueError("GALAXY_DISCOVERY_CACHE_TTL must be >= 0")
 
   @property
+  def configured(self) -> bool:
+    return bool(self.base_url)
+
+  @property
   def base_parts(self):
+    if not self.base_url:
+      raise ValueError("Galaxy URL is not configured yet.")
     return urlsplit(self.base_url)
 
   @property
   def base_path(self) -> str:
-    return self.base_parts.path.rstrip("/")
+    return self.base_parts.path.rstrip("/") if self.base_url else ""
 
   @property
   def resolved_auth_mode(self) -> str:
     if self.auth_mode != "auto":
       return self.auth_mode
-    if self.session_token or (self.base_parts.hostname or "").lower() == "galaxy.firestar.link":
+    if self.session_token:
+      if not self.base_url or (self.base_parts.hostname or "").lower() == "galaxy.firestar.link":
+        return "firestar_gateway"
+    if self.base_url and (self.base_parts.hostname or "").lower() == "galaxy.firestar.link":
       return "firestar_gateway"
-    if self.origin is not None or self.base_parts.scheme == "https" or self.password:
+    if self.origin is not None or (self.base_url and self.base_parts.scheme == "https") or self.password:
       return "reverse_proxy"
     return "direct_local"
 
@@ -102,6 +144,8 @@ class GalaxyConfig:
   def effective_origin(self) -> str:
     if self.origin is not None:
       return self.origin
+    if not self.base_url:
+      return "https://galaxy.firestar.link"
     parts = self.base_parts
     return f"{parts.scheme}://{parts.netloc}"
 
@@ -150,7 +194,8 @@ class ServerConfig:
 
   @classmethod
   def from_env(cls) -> ServerConfig:
-    base_url = os.environ.get("GALAXY_BASE_URL", "http://127.0.0.1:8082").strip()
+    raw_base_url = os.environ.get("GALAXY_BASE_URL", "").strip()
+    base_url = raw_base_url or None
     origin = os.environ.get("GALAXY_ORIGIN")
     host_header = os.environ.get("GALAXY_HOST")
     password = os.environ.get("GALAXY_PASSWORD")
@@ -176,6 +221,7 @@ class ServerConfig:
       verify_tls=_env_bool("GALAXY_VERIFY_TLS", True),
       discovery_cache_ttl=_env_float("GALAXY_DISCOVERY_CACHE_TTL", 60.0),
       enable_js_page_discovery=_env_bool("GALAXY_ENABLE_JS_DISCOVERY", True),
+      allow_private_urls=_env_bool("GALAXY_ALLOW_PRIVATE_URLS", True),
     )
     raw_port = os.environ.get("MCP_PORT") or os.environ.get("PORT")
     port = int(raw_port.strip()) if (raw_port and raw_port.strip()) else 8765

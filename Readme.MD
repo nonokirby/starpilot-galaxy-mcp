@@ -75,6 +75,8 @@ StarPilot Galaxy on comma device (port 8082 / gateway)
 
 | Tool | Type | Description |
 | --- | --- | --- |
+| `galaxy_connect` | Mutating | Authenticate this session live against `https://galaxy.firestar.link` (or a reverse proxy) using a **browser `galaxy_session` token / Phone app key** OR a **Galaxy login URL + password**. Never hardcoded or written to disk. |
+| `galaxy_disconnect` | Mutating | Clear in-memory Galaxy session credentials for the current MCP session. |
 | `galaxy_status` | Read-only | Check Galaxy proxy auth status, comma device name, parked/offroad state, vehicle identification, settings mode, and pending restarts. |
 | `list_settings_pages` | Read-only | Dynamically discover all settings pages and sections exposed by the device. |
 | `get_settings_page` | Read-only | Inspect live rows on a page: current values, exact choices, numeric `minimum`/`maximum`/`step`/`unit`, availability, and lock reasons. |

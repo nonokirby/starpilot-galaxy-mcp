@@ -978,9 +978,43 @@ class GalaxySettingsAdapter:
     self.invalidate_cache()
     return data if isinstance(data, dict) else {"mode": normalized}
 
+  def connect(
+    self,
+    *,
+    url: str | None = None,
+    token: str | None = None,
+    password: str | None = None,
+    origin: str | None = None,
+  ) -> dict[str, Any]:
+    """Authenticate this session against Galaxy using user-supplied token or URL+password."""
+    self.client.authenticate_user_credentials(
+      url=url,
+      token=token,
+      password=password,
+      origin=origin,
+      apply_to_self=True,
+    )
+    self.invalidate_cache()
+    status = self.get_galaxy_status()
+    return {
+      "connected": True,
+      "message": "Authenticated with StarPilot Galaxy (stored in memory for this session only; never written to disk).",
+      **status,
+    }
+
+  def disconnect(self) -> dict[str, Any]:
+    self.client.disconnect()
+    self.invalidate_cache()
+    return {
+      "connected": False,
+      "message": "Disconnected and cleared in-memory Galaxy session credentials.",
+    }
+
   def get_galaxy_status(self) -> dict[str, Any]:
     session = self.client.session_summary()
-    status: dict[str, Any] = {"session": session}
+    if not session.get("connected", True):
+      return {"connected": False, "session": session}
+    status: dict[str, Any] = {"connected": True, "session": session}
     for key, path in (
       ("deviceName", "/api/galaxy/device-name"),
       ("runtime", "/api/companion/runtime"),
